@@ -1,0 +1,43 @@
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:example:types" xmlns="urn:example:types" elementFormDefault="qualified">
+  <!-- Every datatype the generator supports, see test-exi-schema.c -->
+  <xs:simpleType name="Flag"><xs:restriction base="xs:boolean"><xs:pattern value="true|false|0|1"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="Small"><xs:restriction base="xs:int"><xs:minInclusive value="100"/><xs:maxInclusive value="4000"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="Neg"><xs:restriction base="xs:int"><xs:minInclusive value="-300"/><xs:maxInclusive value="-5"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="One"><xs:restriction base="xs:int"><xs:minInclusive value="7"/><xs:maxInclusive value="7"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="Ints"><xs:list itemType="xs:int"/></xs:simpleType>
+  <xs:simpleType name="Level"><xs:restriction base="xs:string"><xs:enumeration value="low"/><xs:enumeration value="mid &quot;?&quot; \"/><xs:enumeration value="高い"/></xs:restriction></xs:simpleType>
+  <xs:element name="types"><xs:complexType><xs:sequence>
+    <xs:element name="v" minOccurs="0" maxOccurs="unbounded"><xs:complexType><xs:choice>
+      <xs:element name="bool" type="xs:boolean"/>
+      <xs:element name="flag" type="Flag"/>
+      <xs:element name="small" type="Small"/>
+      <xs:element name="neg" type="Neg"/>
+      <xs:element name="byte" type="xs:byte"/>
+      <xs:element name="one" type="One"/>
+      <xs:element name="uns" type="xs:unsignedLong"/>
+      <xs:element name="int" type="xs:integer"/>
+      <xs:element name="long" type="xs:long"/>
+      <xs:element name="dec" type="xs:decimal"/>
+      <xs:element name="dbl" type="xs:double"/>
+      <xs:element name="year" type="xs:gYear"/>
+      <xs:element name="ym" type="xs:gYearMonth"/>
+      <xs:element name="date" type="xs:date"/>
+      <xs:element name="dt" type="xs:dateTime"/>
+      <xs:element name="month" type="xs:gMonth"/>
+      <xs:element name="md" type="xs:gMonthDay"/>
+      <xs:element name="day" type="xs:gDay"/>
+      <xs:element name="time" type="xs:time"/>
+      <xs:element name="hex" type="xs:hexBinary"/>
+      <xs:element name="b64" type="xs:base64Binary"/>
+      <xs:element name="ints" type="Ints"/>
+      <xs:element name="words" type="xs:NMTOKENS"/>
+      <xs:element name="level" type="Level"/>
+      <xs:element name="str" type="xs:string"/>
+      <xs:element name="uri" type="xs:anyURI"/>
+    </xs:choice></xs:complexType></xs:element>
+    <xs:element name="all" minOccurs="0"><xs:complexType><xs:all><xs:element name="x" type="xs:int"/><xs:element name="y" type="xs:int" minOccurs="0"/></xs:all></xs:complexType></xs:element>
+    <xs:element name="tree" type="Tree" minOccurs="0"/>
+    <xs:element name="empty" minOccurs="0"><xs:complexType/></xs:element>
+  </xs:sequence></xs:complexType></xs:element>
+  <xs:complexType name="Tree"><xs:sequence><xs:element name="tree" type="Tree" minOccurs="0" maxOccurs="2"/></xs:sequence><xs:attribute name="n" type="xs:int"/></xs:complexType>
+</xs:schema>

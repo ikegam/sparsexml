@@ -5,3 +5,7 @@ examples/simple
 exificient/
 *.jar
 .exi-check/
+bench/esp32/build/
+bench/esp32/managed_components/
+bench/esp32/dependencies.lock
+bench/esp32/sdkconfig

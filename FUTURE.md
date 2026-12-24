@@ -1,6 +1,6 @@
 # Future ideas
 
-Proposals that are not implemented. They are optional helpers around the library and do not
+Proposals that are not implemented unless noted. They are optional helpers around the library and do not
 change its core.
 
 ## Schema checks in the development environment
@@ -71,21 +71,15 @@ Open questions:
 - Whether callbacks should receive IDs directly (a new registration function) or applications
   look names up themselves.
 
-### 3. Generate schema-informed EXI grammars
+### 3. Generate schema-informed EXI grammars (implemented)
 
-EXI streams encoded with a schema are much smaller than schema-less ones, and the decoder needs
-almost no workspace for string tables and learned grammars (32KB by default today). The
-grammars can be computed on the host and stored as `const` tables in flash, so the device
-decodes schema-informed EXI without processing the schema at runtime. ISO 15118 (EV charging,
-e.g. OpenV2G) uses this approach.
+`tools/SchemaToC.java` generates the grammars as `const` tables with EXIficient, and the decoder
+walks them when built with `SXML_EXI_SCHEMA` (see "EXI with a schema" in the README). Still open:
 
-- The grammar construction of EXIficient could be reused, so this tool would be written in Java.
-- The decoder would gain a schema-informed mode that walks the generated tables (typed values,
-  strict and non-strict grammars).
-
-This has the largest benefit and the largest effort; it is worth starting when there is a peer
-that sends schema-informed EXI.
+- Strings with a pattern (restricted character sets), which the generator rejects.
+- `xsi:type`, `xsi:nil`, wildcards and other deviations from the schema.
+- Detecting that both sides use different versions of the schema.
 
 ### Suggested order
 
-Start with 1, then 2. Begin 3 once a concrete EXI peer exists.
+Start with 1, then 2.

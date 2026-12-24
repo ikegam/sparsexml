@@ -29,5 +29,7 @@ jobs:
       run: |
         make clean
         make test CFLAGS="-Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined"
-    - name: build without EXI
-      run: cc -Wall -Wextra -Werror -Os -DSXML_NO_EXI -c sparsexml.c -o /dev/null
+    - name: build without EXI, and without schemas
+      run: |
+        cc -Wall -Wextra -Werror -Os -DSXML_NO_EXI -c sparsexml.c -o /dev/null
+        cc -Wall -Wextra -Werror -Os -c sparsexml.c -o /dev/null

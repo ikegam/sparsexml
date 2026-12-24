@@ -1,0 +1,8 @@
+<report xmlns="urn:example:sensor" device="node-7">
+  <time>2026-12-25T09:30:15.05+09:00</time>
+  <battery>87</battery>
+  <reading id="1" unit="celsius"><decimal>-21.05</decimal><ok>true</ok><note>kitchen</note></reading>
+  <reading unit="pascal"><float>101325E0</float><ok>false</ok><note>kitchen</note></reading>
+  <reading id="4000000000" unit="percent"><count>-123456789012</count><ok>true</ok></reading>
+  <raw>00FFA5</raw>
+</report>

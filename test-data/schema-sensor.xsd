@@ -1,0 +1,14 @@
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:example:sensor" xmlns="urn:example:sensor" elementFormDefault="qualified">
+  <xs:simpleType name="Unit"><xs:restriction base="xs:string"><xs:enumeration value="celsius"/><xs:enumeration value="percent"/><xs:enumeration value="pascal"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="Percent"><xs:restriction base="xs:int"><xs:minInclusive value="0"/><xs:maxInclusive value="100"/></xs:restriction></xs:simpleType>
+  <xs:element name="report"><xs:complexType><xs:sequence>
+    <xs:element name="time" type="xs:dateTime"/>
+    <xs:element name="battery" type="Percent" minOccurs="0"/>
+    <xs:element name="reading" maxOccurs="unbounded"><xs:complexType><xs:sequence>
+      <xs:choice><xs:element name="decimal" type="xs:decimal"/><xs:element name="float" type="xs:double"/><xs:element name="count" type="xs:integer"/></xs:choice>
+      <xs:element name="ok" type="xs:boolean"/>
+      <xs:element name="note" type="xs:string" minOccurs="0"/>
+    </xs:sequence><xs:attribute name="unit" type="Unit" use="required"/><xs:attribute name="id" type="xs:unsignedInt"/></xs:complexType></xs:element>
+    <xs:element name="raw" type="xs:hexBinary" minOccurs="0"/>
+  </xs:sequence><xs:attribute name="device" type="xs:string" use="required"/></xs:complexType></xs:element>
+</xs:schema>
