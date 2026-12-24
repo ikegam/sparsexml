@@ -1,0 +1,4 @@
+<report xmlns="urn:example:sensor" device="node-7">
+  <time>yesterday</time>
+  <reading unit="pascal"><count>1</count><ok>true</ok></reading>
+</report>

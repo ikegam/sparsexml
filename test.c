@@ -10,6 +10,7 @@ void add_private_test(CU_pSuite*);
 void add_oss_xml_tests(CU_pSuite*);
 void add_entity_tests(CU_pSuite*);
 void add_exi_tests(CU_pSuite*);
+void add_exi_schema_tests(CU_pSuite*);
 void add_chunked_tests(CU_pSuite*);
 
 // Static callback functions for tests
@@ -609,7 +610,7 @@ void test_resume_after_stop(void) {
 
 int main(void) {
   unsigned int failures;
-  CU_pSuite core_suite, internal_suite, advanced_suite, entity_suite, realworld_suite, chunked_suite, exi_suite;
+  CU_pSuite core_suite, internal_suite, advanced_suite, entity_suite, realworld_suite, chunked_suite, exi_suite, exi_schema_suite;
   CU_initialize_registry();
 
   // Core API and Basic Parsing Suite
@@ -663,6 +664,10 @@ int main(void) {
   // EXI Suite
   exi_suite = CU_add_suite("EXI Support", NULL, NULL);
   add_exi_tests(&exi_suite);
+
+  // Schema-informed EXI Suite
+  exi_schema_suite = CU_add_suite("EXI with a Schema", NULL, NULL);
+  add_exi_schema_tests(&exi_schema_suite);
 
   CU_basic_set_mode(CU_BRM_VERBOSE);
   CU_basic_run_tests();

@@ -186,8 +186,36 @@ sxml_set_exi_options(ex, SXML_EXI_PRESERVE_COMMENTS | SXML_EXI_BYTE_ALIGNED);
 | `SXML_EXI_PRESERVE_LEXICAL_VALUES` | `-preserveLexicalValues` |
 | `SXML_EXI_BYTE_ALIGNED` | `-bytePacked` |
 
+### EXI with a schema
+Streams encoded with an XML Schema are much smaller: a 439 byte sensor report takes 245 bytes
+without and 52 bytes with the schema ([`test-data/schema-sensor.xsd`](test-data/schema-sensor.xsd)),
+and decoding needs a workspace of about 0.4KB instead of 4KB (x86-64).
+The schema stays on the host. A generator turns it into constant tables:
+```bash
+make -C test-data                # once, downloads EXIficient (needs java and curl)
+java -cp 'test-data/exificient/*' tools/SchemaToC.java peer.xsd peer_schema
+```
+Add the generated `peer_schema.c`, `peer_schema.h` and `sparsexml-schema.h` to the project and
+build everything with `SXML_EXI_SCHEMA` defined:
+```c
+#include "peer_schema.h"
+
+sxml_set_exi_schema(ex, &peer_schema);
+sxml_set_exi_options(ex, SXML_EXI_STRICT);   // if the encoder used -strict
+```
+Everything else stays the same: typed values arrive as text (floats as mantissa and exponent,
+`215E-1`, which `strtod()` reads). Strict and non-strict, bit-packed and byte-aligned streams use
+the same tables.
+
+Both sides must use the same schema; a stream does not tell which one it was encoded with, and a
+different version can decode to wrong values without an error. Unsupported schemas are rejected
+by the generator (e.g. strings with a pattern). Messages that use wildcards, `xsi:type`,
+`xsi:nil` or deviate from the schema return `SXMLExplorerErrorUnsupported`, as do integers over
+64 bits. Fidelity options (`SXML_EXI_PRESERVE_*`) cannot be combined with a schema.
+
+### Limits
 Not supported (`SXMLExplorerErrorUnsupported` where detectable): options in the EXI header
-(`-includeOptions`), compression and pre-compression, schema-informed streams, self-contained
+(`-includeOptions`), compression and pre-compression, self-contained
 elements, and bounded `valueMaxLength` / `valuePartitionCapacity`.
 
 ## Memory
@@ -225,6 +253,7 @@ sxml_enable_namespace_processing(ex, 1);   // ns:tag -> tag
 | `SXMLNameLength` | 64 | Tag name kept to report the end of `<empty/>` elements |
 | `SXML_EXI_WORKSPACE_SIZE` | 32768 | EXI workspace allocated when none is supplied |
 | `SXML_EXI_MAX_DEPTH` | 32 | Maximum EXI element nesting |
+| `SXML_EXI_SCHEMA` | – | Build with support for EXI with a schema (+~3.3KB of code) |
 | `SXML_NO_EXI` | – | Build without the EXI decoder |
 
 ## Building and testing
@@ -246,6 +275,7 @@ make -C test-data check   # verify the committed .exi files are reproducible
 |------|----------|
 | `test*.c`, `test-data/` | Tests and test documents |
 | `examples/` | Usage example |
+| `tools/` | Generator for schema tables |
 | `bench/` | Benchmarks |
 | `paper.md` | Design and evaluation notes (Japanese) |
 | `FUTURE.md` | Proposals, e.g. schema checks in the development environment |

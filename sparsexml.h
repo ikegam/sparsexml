@@ -40,12 +40,15 @@
 #define SXML_EXI_PRESERVE_PREFIXES 0x08
 #define SXML_EXI_PRESERVE_LEXICAL_VALUES 0x10
 #define SXML_EXI_BYTE_ALIGNED 0x20
+#define SXML_EXI_STRICT 0x40 // Only with a schema
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef struct __SXMLExplorer SXMLExplorer;
+// Tables generated from an XML Schema by tools/SchemaToC.java
+typedef struct __SXMLExiSchema SXMLExiSchema;
 
 // An explorer parses either XML or EXI, chosen when it is created.
 // Both kinds share the registration and option functions below.
@@ -88,6 +91,9 @@ void sxml_enable_numeric_entities(SXMLExplorer*, unsigned char);
 // EXI explorers only
 void sxml_set_exi_options(SXMLExplorer*, unsigned char);
 void sxml_set_exi_workspace(SXMLExplorer*, void*, unsigned int);
+// Decode streams encoded with this schema, NULL for schema-less streams.
+// Only available when the library is built with SXML_EXI_SCHEMA.
+void sxml_set_exi_schema(SXMLExplorer*, const SXMLExiSchema*);
 
 // Return SXMLExplorerErrorUnsupported when called with the other kind of explorer
 unsigned char sxml_run_explorer(SXMLExplorer*, const char*);

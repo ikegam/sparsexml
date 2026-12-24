@@ -1,13 +1,14 @@
 CC ?= gcc
 CFLAGS ?= -Wall -Wextra -g -O0
 CXXFLAGS ?= -Wall -Wextra -g -O0
-override CPPFLAGS += -I.
+override CPPFLAGS += -I. -DSXML_EXI_SCHEMA
 LDFLAGS ?= -Wl,-z,noexecstack
 
 SRC = sparsexml.c
 OBJ = $(SRC:.c=.o)
 
-TEST_SRC = test.c test-private.c test-oss-xml.c test-entities.c test-exi.c test-chunked.c test-log.c
+TEST_SRC = test.c test-private.c test-oss-xml.c test-entities.c test-exi.c test-exi-schema.c test-chunked.c test-log.c \
+           test-data/schema_sensor.c test-data/schema_types.c
 TEST_OBJ = $(TEST_SRC:.c=.o)
 
 EXAMPLES_SRC = examples/simple.c
@@ -50,7 +51,7 @@ bench/bench: $(OBJ) $(BENCH_OBJ)
 bench/tinyxml_bench.o: bench/tinyxml_bench.cpp bench/tinyxml_bench.h
 	$(CXX) $(CPPFLAGS) $(TINYXML2_CFLAGS) $(CXXFLAGS) -c $< -o $@
 
-%.o: %.c sparsexml.h sparsexml-priv.h
+%.o: %.c sparsexml.h sparsexml-priv.h sparsexml-schema.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 $(TEST_OBJ): test-log.h

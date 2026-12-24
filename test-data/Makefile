@@ -1,5 +1,5 @@
-# Generate the EXI test data from the XML sources with EXIficient,
-# the W3C EXI reference implementation.
+# Generate the EXI test data and schema tables from the XML sources and
+# schemas with EXIficient, the W3C EXI reference implementation.
 #
 #   make          encode .exi files whose .xml is newer
 #   make -B       re-encode all .exi files (also re-downloads the jars)
@@ -60,7 +60,15 @@ OPTION_EXI = test-with-comments-preserved.exi \
              test-features-fidelity-bytealigned.exi \
              test-features-header-options.exi
 
-EXI_FILES = $(DEFAULT_EXI) $(OPTION_EXI)
+# Encoded with a schema, schema-<name>.xsd and .xml, in every combination of
+# strict/non-strict and bit-packed/byte-aligned
+SCHEMA_EXI = $(foreach name,sensor types,$(foreach variant,strict loose strict-aligned loose-aligned,\
+             schema-$(name)-$(variant).exi)) schema-deviation-loose.exi
+
+# Schema tables for the decoder, generated from schema-<name>.xsd
+SCHEMA_C = schema_sensor.c schema_sensor.h schema_types.c schema_types.h
+
+EXI_FILES = $(DEFAULT_EXI) $(OPTION_EXI) $(SCHEMA_EXI) $(SCHEMA_C)
 
 all: $(addprefix $(OUT)/,$(EXI_FILES))
 
@@ -81,6 +89,26 @@ $(OUT)/test-features-fidelity-bytealigned.exi: test-features.xml | $(JARS)
 
 $(OUT)/test-features-header-options.exi: test-features.xml | $(JARS)
 	$(EXI_ENCODE) -includeOptions -includeCookie -i $< -o $@
+
+EXI_ENCODE_SCHEMA = $(JAVA) -cp $(CLASSPATH) com.siemens.ct.exi.main.cmd.EXIficientCMD -encode
+
+$(OUT)/schema-%-strict.exi: schema-%.xml schema-%.xsd | $(JARS)
+	$(EXI_ENCODE_SCHEMA) -schema schema-$*.xsd -strict -i $< -o $@
+
+$(OUT)/schema-%-loose.exi: schema-%.xml schema-%.xsd | $(JARS)
+	$(EXI_ENCODE_SCHEMA) -schema schema-$*.xsd -i $< -o $@
+
+$(OUT)/schema-%-strict-aligned.exi: schema-%.xml schema-%.xsd | $(JARS)
+	$(EXI_ENCODE_SCHEMA) -schema schema-$*.xsd -strict -bytePacked -i $< -o $@
+
+$(OUT)/schema-%-loose-aligned.exi: schema-%.xml schema-%.xsd | $(JARS)
+	$(EXI_ENCODE_SCHEMA) -schema schema-$*.xsd -bytePacked -i $< -o $@
+
+$(OUT)/schema-deviation-loose.exi: schema-deviation.xml schema-sensor.xsd | $(JARS)
+	$(EXI_ENCODE_SCHEMA) -schema schema-sensor.xsd -i $< -o $@
+
+$(OUT)/schema_%.c $(OUT)/schema_%.h &: schema-%.xsd ../tools/SchemaToC.java | $(JARS)
+	$(JAVA) -cp $(CLASSPATH) ../tools/SchemaToC.java $< $(OUT)/schema_$*
 
 $(JARS):
 	@mkdir -p $(JAR_DIR)
