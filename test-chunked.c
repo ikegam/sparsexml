@@ -109,22 +109,8 @@ static unsigned char sitemap_on_tag(SXMLExplorer* explorer, char* name) {
     return SXMLExplorerContinue;
 }
 
-static char* read_file_to_string(const char* filename) {
-    FILE* f = fopen(filename, "rb");
-    if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    rewind(f);
-    char* str = (char*)malloc(size + 1);
-    if (!str) { fclose(f); return NULL; }
-    fread(str, 1, size, f);
-    str[size] = '\0';
-    fclose(f);
-    return str;
-}
-
 void test_chunked_sitemap(void) {
-    char* xml = read_file_to_string("test-data/test-sitemap.xml");
+    char* xml = test_read_file("test-data/test-sitemap.xml", NULL);
     CU_ASSERT_PTR_NOT_NULL_FATAL(xml);
     SXMLExplorer* ex = sxml_make_explorer();
     sitemap_tag_count = 0;
@@ -135,7 +121,6 @@ void test_chunked_sitemap(void) {
     sxml_destroy_explorer(ex);
     free(xml);
 }
-
 
 // Splitting the input at any position must not change the events
 static TestLog whole_log, chunk_log;
@@ -151,7 +136,7 @@ static void parse_in_chunks(const char* xml, size_t chunk_size, TestLog* log) {
 
 void test_chunk_boundaries_do_not_matter(void) {
     size_t chunk_size;
-    char* xml = read_file_to_string("test-data/test-features.xml");
+    char* xml = test_read_file("test-data/test-features.xml", NULL);
     CU_ASSERT_PTR_NOT_NULL_FATAL(xml);
 
     parse_in_chunks(xml, strlen(xml), &whole_log);

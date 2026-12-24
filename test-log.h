@@ -38,4 +38,8 @@ const char* test_log_string(TestLog* log);
 // Index of an event, or -1
 int test_log_find(const TestLog* log, const char* event);
 
+// Whole file, NUL-terminated, to be released with free(); NULL on an error.
+// size may be NULL.
+char* test_read_file(const char* filename, unsigned int* size);
+
 #endif

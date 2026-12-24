@@ -9,39 +9,46 @@
 // BASIC UTILITY FUNCTIONS
 // =============================================================================
 
-// Helper to append a single character to the buffer
-unsigned char priv_append_char(SXMLExplorer* explorer, char c) {
-  if (explorer->bp < SXMLElementLength - 1) {
-    explorer->buffer[explorer->bp++] = c;
-    explorer->buffer[explorer->bp] = '\0';
-    return SXMLExplorerContinue;
-  }
-  return SXMLExplorerErrorBufferOverflow;
+// Empty the buffer
+static void priv_clear_buffer(SXMLExplorer* explorer) {
+  explorer->bp = 0;
+  explorer->dropped = 0;
+  explorer->buffer[0] = '\0';
 }
 
-// Helper to append a string to the buffer
-unsigned char priv_append_string(SXMLExplorer* explorer, const char* str) {
-  unsigned int len = strlen(str);
-  if (explorer->bp + len < SXMLElementLength) {
+// Count a character that does not fit into the buffer
+static void priv_drop(SXMLExplorer* explorer) {
+  if (explorer->dropped < 3) {
+    explorer->dropped++;
+  }
+}
+
+// Append len bytes that belong together (a character) to the buffer. Once
+// something did not fit, everything after it is dropped as well, so that
+// callbacks receive the beginning of the text without gaps.
+static void priv_append(SXMLExplorer* explorer, const char* str, unsigned int len) {
+  if (explorer->dropped == 0 && explorer->bp + len < SXMLElementLength) {
     memcpy(explorer->buffer + explorer->bp, str, len);
     explorer->bp += len;
     explorer->buffer[explorer->bp] = '\0';
-    return SXMLExplorerContinue;
+  } else {
+    priv_drop(explorer);
   }
-  return SXMLExplorerErrorBufferOverflow;
 }
 
 // Fill the buffer with head followed by str, truncating if necessary.
-// str may point into the buffer itself.
+// str may point into the buffer itself, so earlier truncation is kept.
 static void priv_set_buffer(SXMLExplorer* explorer, const char* head, const char* str) {
   unsigned int head_len = strlen(head);
   unsigned int str_len = strlen(str);
 
   if (head_len > SXMLElementLength - 1) {
     head_len = SXMLElementLength - 1;
+    explorer->dropped = 1;
   }
   if (str_len > SXMLElementLength - 1 - head_len) {
     str_len = SXMLElementLength - 1 - head_len;
+    explorer->dropped = 1;
   }
   memmove(explorer->buffer + head_len, str, str_len);
   memcpy(explorer->buffer, head, head_len);
@@ -55,6 +62,36 @@ static void priv_add_buffer(SXMLExplorer* explorer, const char* str) {
     explorer->buffer[explorer->bp++] = *str++;
   }
   explorer->buffer[explorer->bp] = '\0';
+  if (*str) {
+    explorer->dropped = 1;
+  }
+}
+
+// Remove a UTF-8 sequence that truncation left incomplete at the end of the buffer
+static void priv_trim_utf8(SXMLExplorer* explorer) {
+  unsigned int start = explorer->bp;
+  unsigned int length = 1;
+  unsigned char lead;
+
+  // Find the first byte of the last character
+  while (start > 0 && explorer->bp - start < 3 && (explorer->buffer[start - 1] & 0xC0) == 0x80) {
+    start--;
+  }
+  if (start == 0) {
+    return;
+  }
+  lead = (unsigned char)explorer->buffer[--start];
+  if (lead >= 0xF0) {
+    length = 4;
+  } else if (lead >= 0xE0) {
+    length = 3;
+  } else if (lead >= 0xC0) {
+    length = 2;
+  }
+  if (explorer->bp - start < length) {
+    explorer->bp = start;
+    explorer->buffer[start] = '\0';
+  }
 }
 
 // Encode a Unicode code point as UTF-8, returns the number of bytes (0 if invalid)
@@ -142,8 +179,8 @@ void sxml_destroy_explorer(SXMLExplorer *explorer) {
 }
 
 void sxml_reset_explorer(SXMLExplorer* explorer) {
-  explorer->bp = 0;
-  explorer->buffer[0] = '\0';
+  priv_clear_buffer(explorer);
+  explorer->consumed = 0;
   if (explorer->kind == SXML_KIND_XML) {
     priv_sxml_reset_xml((SXMLXmlExplorer*)explorer);
   }
@@ -169,6 +206,14 @@ void* sxml_get_user_data(SXMLExplorer* explorer) {
   return explorer->user_data;
 }
 
+unsigned char sxml_is_truncated(SXMLExplorer* explorer) {
+  return explorer->dropped != 0;
+}
+
+unsigned int sxml_get_consumed(SXMLExplorer* explorer) {
+  return explorer->consumed;
+}
+
 void sxml_register_comment_func(SXMLExplorer* explorer, SXMLCallback comment) {
   explorer->comment_func = comment;
 }
@@ -190,113 +235,84 @@ void sxml_enable_numeric_entities(SXMLExplorer* explorer, unsigned char enable) 
 }
 
 // =============================================================================
-// XML PARSING: NAMESPACE PROCESSING
-// =============================================================================
-
-void priv_sxml_process_namespace(char* tag_name, char** namespace_uri, char** local_name) {
-  char* colon_pos = strchr(tag_name, ':');
-  if (colon_pos != NULL) {
-    *colon_pos = '\0';  // Split the string
-    *namespace_uri = tag_name;
-    *local_name = colon_pos + 1;
-  } else {
-    *namespace_uri = NULL;
-    *local_name = tag_name;
-  }
-}
-
-// =============================================================================
 // XML PARSING: ENTITY PROCESSING
 // =============================================================================
 
-unsigned char priv_sxml_process_entity(SXMLExplorer* explorer, char* entity_buffer) {
-  char replacement = '\0';
-
-  // First try standard XML entities
-  if (strcmp(entity_buffer, "lt") == 0) {
-    replacement = '<';
-  } else if (strcmp(entity_buffer, "gt") == 0) {
-    replacement = '>';
-  } else if (strcmp(entity_buffer, "amp") == 0) {
-    replacement = '&';
-  } else if (strcmp(entity_buffer, "quot") == 0) {
-    replacement = '"';
-  } else if (strcmp(entity_buffer, "apos") == 0) {
-    replacement = '\'';
-  } else {
-    // Try numeric entities if enabled
-    if (explorer->enable_numeric_entities && (entity_buffer[0] == '#')) {
-      return priv_sxml_process_numeric_entity(explorer, entity_buffer);
-    }
-    // Try extended entities if enabled
-    if (explorer->enable_extended_entities) {
-      return priv_sxml_process_extended_entity(explorer, entity_buffer);
-    }
-    return SXMLExplorerErrorInvalidEntity;
-  }
-
-  return priv_append_char(explorer, replacement);
-}
-
-unsigned char priv_sxml_process_numeric_entity(SXMLExplorer* explorer, char* entity_buffer) {
+// Numeric character reference without '&' and ';', e.g. "#65" or "#x41".
+// Non-ASCII characters are delivered as UTF-8.
+static unsigned char priv_sxml_process_numeric_entity(SXMLExplorer* explorer, const char* entity) {
+  const char* p = entity + 1;
   unsigned long codepoint = 0;
-  char* digits;
-  char* end_ptr;
-  char utf8[5];
+  unsigned int base = 10;
   unsigned int len;
+  char utf8[4];
 
-  if (entity_buffer[1] == 'x' || entity_buffer[1] == 'X') {
-    // Hexadecimal: &#xAB; or &#XAB;
-    digits = entity_buffer + 2;
-    codepoint = strtoul(digits, &end_ptr, 16);
-  } else {
-    // Decimal: &#123;
-    digits = entity_buffer + 1;
-    codepoint = strtoul(digits, &end_ptr, 10);
+  if (*p == 'x' || *p == 'X') {
+    base = 16;
+    p++;
+  }
+  for (; *p != '\0'; p++) {
+    unsigned int digit;
+    if (*p >= '0' && *p <= '9') {
+      digit = *p - '0';
+    } else if (base == 16 && *p >= 'a' && *p <= 'f') {
+      digit = *p - 'a' + 10;
+    } else if (base == 16 && *p >= 'A' && *p <= 'F') {
+      digit = *p - 'A' + 10;
+    } else {
+      return SXMLExplorerErrorInvalidEntity;
+    }
+    codepoint = codepoint * base + digit;
+    if (codepoint > 0x10FFFF) {
+      return SXMLExplorerErrorInvalidEntity;
+    }
   }
 
-  if (end_ptr == digits || *end_ptr != '\0' || codepoint == 0) {
-    return SXMLExplorerErrorInvalidEntity;
-  }
-
-  // Non-ASCII characters are delivered as UTF-8
   len = priv_encode_utf8(codepoint, utf8);
-  if (len == 0) {
+  if (codepoint == 0 || len == 0) {  // NUL, no digits or a surrogate
     return SXMLExplorerErrorInvalidEntity;
   }
-  utf8[len] = '\0';
-
-  return priv_append_string(explorer, utf8);
+  priv_append(explorer, utf8, len);
+  return SXMLExplorerContinue;
 }
 
-unsigned char priv_sxml_process_extended_entity(SXMLExplorer* explorer, char* entity_buffer) {
-  // Common HTML entities (keeping it minimal for embedded systems)
-  char replacement = '\0';
+// Append the replacement text of an entity, given without '&' and ';'
+static unsigned char priv_sxml_process_entity(SXMLExplorer* explorer, const char* entity) {
+  const char* text = NULL;
 
-  if (strcmp(entity_buffer, "nbsp") == 0) {
-    replacement = ' ';  // Non-breaking space -> regular space
-  } else if (strcmp(entity_buffer, "copy") == 0) {
-    // For embedded systems, replace with simple text
-    const char* copyright_text = "(c)";
-    return priv_append_string(explorer, copyright_text);
-  } else if (strcmp(entity_buffer, "reg") == 0) {
-    const char* reg_text = "(R)";
-    return priv_append_string(explorer, reg_text);
-  } else if (strcmp(entity_buffer, "trade") == 0) {
-    const char* trade_text = "(TM)";
-    return priv_append_string(explorer, trade_text);
-  } else if (strcmp(entity_buffer, "euro") == 0) {
-    replacement = 'E';  // Euro symbol -> E for ASCII compatibility
-  } else if (strcmp(entity_buffer, "pound") == 0) {
-    replacement = '#';  // Pound symbol -> # for ASCII compatibility
-  } else {
+  if (strcmp(entity, "lt") == 0) {
+    text = "<";
+  } else if (strcmp(entity, "gt") == 0) {
+    text = ">";
+  } else if (strcmp(entity, "amp") == 0) {
+    text = "&";
+  } else if (strcmp(entity, "quot") == 0) {
+    text = "\"";
+  } else if (strcmp(entity, "apos") == 0) {
+    text = "'";
+  } else if (entity[0] == '#' && explorer->enable_numeric_entities) {
+    return priv_sxml_process_numeric_entity(explorer, entity);
+  } else if (explorer->enable_extended_entities) {
+    // Common HTML entities, replaced with ASCII approximations
+    if (strcmp(entity, "nbsp") == 0) {
+      text = " ";
+    } else if (strcmp(entity, "copy") == 0) {
+      text = "(c)";
+    } else if (strcmp(entity, "reg") == 0) {
+      text = "(R)";
+    } else if (strcmp(entity, "trade") == 0) {
+      text = "(TM)";
+    } else if (strcmp(entity, "euro") == 0) {
+      text = "E";
+    } else if (strcmp(entity, "pound") == 0) {
+      text = "#";
+    }
+  }
+
+  if (text == NULL) {
     return SXMLExplorerErrorInvalidEntity;
   }
-
-  if (replacement != '\0') {
-    return priv_append_char(explorer, replacement);
-  }
-
+  priv_append(explorer, text, strlen(text));
   return SXMLExplorerContinue;
 }
 
@@ -311,7 +327,11 @@ static unsigned char priv_emit(SXMLExplorer* explorer, SXMLCallback func, const 
     return SXMLExplorerContinue;
   }
   if (text != explorer->buffer) {
+    priv_clear_buffer(explorer);
     priv_set_buffer(explorer, "", text);
+  }
+  if (explorer->dropped) {
+    priv_trim_utf8(explorer);
   }
   return func(explorer, explorer->buffer);
 }
@@ -353,7 +373,7 @@ static unsigned char priv_result(unsigned char result) {
 // XML PARSING: STATE MANAGEMENT
 // =============================================================================
 
-unsigned char priv_sxml_change_explorer_state(SXMLXmlExplorer* explorer, SXMLExplorerState state) {
+static unsigned char priv_sxml_change_explorer_state(SXMLXmlExplorer* explorer, SXMLExplorerState state) {
   unsigned char ret = SXMLExplorerContinue;
   SXMLExplorerState from = explorer->state;
 
@@ -370,21 +390,24 @@ unsigned char priv_sxml_change_explorer_state(SXMLXmlExplorer* explorer, SXMLExp
           explorer->tag_name[i] = explorer->base.buffer[i];
         }
         explorer->tag_name[i] = '\0';
+        explorer->tag_name_truncated = explorer->base.dropped || explorer->base.buffer[i] != '\0';
+        explorer->depth++;
+        explorer->root_seen = 1;
+      } else if (explorer->depth > 0) {
+        explorer->depth--;
       }
       ret = priv_emit_tag(&explorer->base, end_tag, NULL, explorer->base.buffer + end_tag);
-    } else if ((from == IN_CONTENT || from == INITIAL) && state == IN_TAG) {
+    } else if (((from == IN_CONTENT || from == INITIAL) && state == IN_TAG) ||
+               (from == IN_CDATA && state == IN_CONTENT)) {
       ret = priv_emit(&explorer->base, explorer->base.content_func, explorer->base.buffer);
     } else if (from == IN_ATTRIBUTE_KEY && state == IN_ATTRIBUTE_EQUAL) {
       ret = priv_emit(&explorer->base, explorer->base.attribute_key_func, explorer->base.buffer);
     } else if (from == IN_COMMENT && state == IN_CONTENT) {
       ret = priv_emit(&explorer->base, explorer->base.comment_func, explorer->base.buffer);
-    } else if (from == IN_CDATA && state == IN_CONTENT) {
-      ret = priv_emit(&explorer->base, explorer->base.content_func, explorer->base.buffer);
     }
   }
 
-  explorer->base.bp = 0;
-  explorer->base.buffer[0] = '\0';
+  priv_clear_buffer(&explorer->base);
   explorer->last[0] = explorer->last[1] = '\0';
 
   explorer->state = state;
@@ -398,11 +421,23 @@ static unsigned char priv_sxml_emit_self_closing(SXMLXmlExplorer* explorer) {
 
   explorer->self_closing = 0;
   if (explorer->tag_name[0] != '\0') {
+    if (explorer->depth > 0) {
+      explorer->depth--;
+    }
+    explorer->base.dropped = explorer->tag_name_truncated;
     ret = priv_emit_tag(&explorer->base, 1, NULL, explorer->tag_name);
-    explorer->base.bp = 0;
-    explorer->base.buffer[0] = '\0';
+    priv_clear_buffer(&explorer->base);
   }
   return ret;
+}
+
+// Remove the first two characters of the terminator ("-->" or "]]>") from the
+// end of the buffer or from the dropped characters
+static void priv_sxml_strip_terminator(SXMLExplorer* explorer) {
+  unsigned char dropped = explorer->dropped < 2 ? explorer->dropped : 2;
+  explorer->dropped -= dropped;
+  explorer->bp -= 2 - dropped;
+  explorer->buffer[explorer->bp] = '\0';
 }
 
 static void priv_sxml_begin_entity(SXMLXmlExplorer* explorer) {
@@ -447,13 +482,14 @@ static unsigned char priv_sxml_feed_char(SXMLXmlExplorer* explorer, char c) {
       }
       if ((explorer->base.bp == 0 && c == '!') || explorer->base.buffer[0] == '!') {
         // Markup declaration: comment, CDATA section or DOCTYPE
-        priv_append_char(&explorer->base, c);
+        priv_append(&explorer->base, &c, 1);
         if (strcmp(explorer->base.buffer, "!--") == 0) {
           return priv_sxml_change_explorer_state(explorer, IN_COMMENT);
         } else if (strcmp(explorer->base.buffer, "![CDATA[") == 0) {
           return priv_sxml_change_explorer_state(explorer, IN_CDATA);
         } else if (strcmp(explorer->base.buffer, "!DOCTYPE") == 0) {
           explorer->doctype_depth = 0;
+          explorer->quote = '\0';
           return priv_sxml_change_explorer_state(explorer, IN_DOCTYPE);
         } else if (c == '>') {
           // Unknown declaration, skip it
@@ -523,20 +559,14 @@ static unsigned char priv_sxml_feed_char(SXMLXmlExplorer* explorer, char c) {
 
     case IN_COMMENT:
       if (c == '>' && explorer->last[0] == '-' && explorer->last[1] == '-') {
-        if (explorer->base.bp >= 2 && strcmp(explorer->base.buffer + explorer->base.bp - 2, "--") == 0) {
-          explorer->base.bp -= 2;
-          explorer->base.buffer[explorer->base.bp] = '\0';
-        }
+        priv_sxml_strip_terminator(&explorer->base);
         return priv_sxml_change_explorer_state(explorer, IN_CONTENT);
       }
       break;
 
     case IN_CDATA:
       if (c == '>' && explorer->last[0] == ']' && explorer->last[1] == ']') {
-        if (explorer->base.bp >= 2 && strcmp(explorer->base.buffer + explorer->base.bp - 2, "]]") == 0) {
-          explorer->base.bp -= 2;
-          explorer->base.buffer[explorer->base.bp] = '\0';
-        }
+        priv_sxml_strip_terminator(&explorer->base);
         return priv_sxml_change_explorer_state(explorer, IN_CONTENT);
       }
       break;
@@ -555,7 +585,24 @@ static unsigned char priv_sxml_feed_char(SXMLXmlExplorer* explorer, char c) {
       return SXMLExplorerContinue;
 
     case IN_DOCTYPE:
-      if (c == '[') {
+      if (explorer->quote != '\0') {
+        // Brackets in literals, comments and processing instructions do not count
+        if (explorer->quote == '-') {
+          if (c == '>' && explorer->last[0] == '-' && explorer->last[1] == '-') {
+            explorer->quote = '\0';
+          }
+        } else if (explorer->quote == '?') {
+          if (c == '>' && explorer->last[1] == '?') {
+            explorer->quote = '\0';
+          }
+        } else if (c == explorer->quote) {
+          explorer->quote = '\0';
+        }
+      } else if (c == '"' || c == '\'' ||
+                 (c == '?' && explorer->last[1] == '<') ||
+                 (c == '-' && explorer->last[0] == '!' && explorer->last[1] == '-')) {
+        explorer->quote = c;
+      } else if (c == '[') {
         explorer->doctype_depth++;
       } else if (c == ']' && explorer->doctype_depth > 0) {
         explorer->doctype_depth--;
@@ -565,10 +612,12 @@ static unsigned char priv_sxml_feed_char(SXMLXmlExplorer* explorer, char c) {
       break;
   }
 
-  // Buffer overflow prevention - data beyond the buffer is truncated
-  if (explorer->base.bp < SXMLElementLength - 1) {
+  if (explorer->base.bp < SXMLElementLength - 1 && explorer->base.dropped == 0) {
+    // Same as priv_append(), but this runs for almost every character
     explorer->base.buffer[explorer->base.bp++] = c;
     explorer->base.buffer[explorer->base.bp] = '\0';
+  } else {
+    priv_drop(&explorer->base);
   }
   explorer->last[0] = explorer->last[1];
   explorer->last[1] = c;
@@ -586,24 +635,47 @@ static void priv_sxml_reset_xml(SXMLXmlExplorer* explorer) {
   explorer->quote = '"';
   explorer->self_closing = 0;
   explorer->doctype_depth = 0;
+  explorer->depth = 0;
+  explorer->root_seen = 0;
 }
 
-unsigned char sxml_run_explorer(SXMLExplorer* base, char *xml) {
+unsigned char sxml_run_explorer(SXMLExplorer* base, const char* xml) {
   SXMLXmlExplorer* explorer = (SXMLXmlExplorer*)base;
   unsigned char result = SXMLExplorerContinue;
+  const char* p = xml;
 
-  if (base == NULL || xml == NULL) {
+  if (base == NULL) {
+    return SXMLExplorerErrorMalformedXML;
+  }
+  base->consumed = 0;
+  if (xml == NULL) {
     return SXMLExplorerErrorMalformedXML;
   }
   if (base->kind != SXML_KIND_XML) {
     return SXMLExplorerErrorUnsupported;
   }
 
-  while (*xml != '\0' && result == SXMLExplorerContinue) {
-    result = priv_sxml_feed_char(explorer, *xml++);
+  while (*p != '\0' && result == SXMLExplorerContinue) {
+    result = priv_sxml_feed_char(explorer, *p++);
   }
+  base->consumed = (unsigned int)(p - xml);
 
   return priv_result(result);
+}
+
+unsigned char sxml_finish(SXMLExplorer* base) {
+  SXMLXmlExplorer* explorer = (SXMLXmlExplorer*)base;
+
+  if (base == NULL) {
+    return SXMLExplorerErrorMalformedXML;
+  }
+  if (base->kind != SXML_KIND_XML) {
+    return SXMLExplorerErrorUnsupported;
+  }
+  if (explorer->state != IN_CONTENT || explorer->depth > 0 || !explorer->root_seen) {
+    return SXMLExplorerErrorMalformedXML;
+  }
+  return SXMLExplorerComplete;
 }
 
 // =============================================================================
@@ -645,7 +717,7 @@ void sxml_set_exi_workspace(SXMLExplorer* explorer, void* workspace, unsigned in
   (void)size;
 }
 
-unsigned char sxml_run_explorer_exi(SXMLExplorer* explorer, unsigned char* exi, unsigned int len) {
+unsigned char sxml_run_explorer_exi(SXMLExplorer* explorer, const unsigned char* exi, unsigned int len) {
   (void)explorer;
   (void)exi;
   (void)len;
@@ -733,8 +805,8 @@ typedef struct {
   unsigned char error;
 } SXMLExiExplorer;
 
-static const char* exi_xml_names[] = {"base", "id", "lang", "space"};
-static const char* exi_xsi_names[] = {"nil", "type"};
+static const char* const exi_xml_names[] = {"base", "id", "lang", "space"};
+static const char* const exi_xsi_names[] = {"nil", "type"};
 
 static void* exi_alloc(SXMLExiExplorer* d, unsigned int size) {
   uintptr_t base = (uintptr_t)d->arena;
@@ -808,21 +880,22 @@ static unsigned int exi_read_boolean(SXMLExiExplorer* d) {
   return exi_read_bits(d, (d->options & SXML_EXI_BYTE_ALIGNED) ? 8 : 1) != 0;
 }
 
-// Unsigned integer (spec 7.1.6)
-static unsigned int exi_read_uint(SXMLExiExplorer* d) {
-  unsigned int value = 0;
+// Unsigned integer (spec 7.1.6), limited to 32 bits. Not an unsigned int,
+// which cannot hold every Unicode character on 16-bit targets.
+static uint32_t exi_read_uint(SXMLExiExplorer* d) {
+  uint32_t value = 0;
   unsigned int shift = 0;
   unsigned int octet;
 
   do {
     octet = exi_read_bits(d, 8);
-    if (shift > 28) {
+    if (shift > 28 || (shift == 28 && (octet & 0x70))) {
       d->error = SXMLExplorerErrorMalformedXML;
     }
     if (d->error) {
       return 0;
     }
-    value |= (octet & 0x7F) << shift;
+    value |= (uint32_t)(octet & 0x7F) << shift;
     shift += 7;
   } while (octet & 0x80);
 
@@ -831,7 +904,7 @@ static unsigned int exi_read_uint(SXMLExiExplorer* d) {
 
 // Read `count` characters as UTF-8. Strings that enter a string table are
 // kept in the workspace, others are written to the explorer buffer.
-static char* exi_read_chars(SXMLExiExplorer* d, unsigned int count, unsigned char keep) {
+static char* exi_read_chars(SXMLExiExplorer* d, uint32_t count, unsigned char keep) {
   char* out;
   unsigned int cap;
   unsigned int n = 0;
@@ -844,16 +917,18 @@ static char* exi_read_chars(SXMLExiExplorer* d, unsigned int count, unsigned cha
     }
     cap = d->arena_size - (unsigned int)((unsigned char*)out - d->arena);
   } else {
+    priv_clear_buffer(&d->base);
     out = d->base.buffer;
     cap = SXMLElementLength;
   }
 
   while (count-- > 0) {
-    unsigned int k = priv_encode_utf8(exi_read_uint(d), utf8);
+    uint32_t codepoint = exi_read_uint(d);
+    unsigned int k = priv_encode_utf8(codepoint, utf8);
     if (d->error) {
       return NULL;
     }
-    if (k == 0) {
+    if (k == 0 || codepoint == 0) {
       d->error = SXMLExplorerErrorMalformedXML;
       return NULL;
     }
@@ -863,6 +938,9 @@ static char* exi_read_chars(SXMLExiExplorer* d, unsigned int count, unsigned cha
     } else if (keep) {
       d->error = SXMLExplorerErrorBufferOverflow;
       return NULL;
+    } else {
+      cap = 0;  // Truncated: drop the remaining characters as well
+      d->base.dropped = 1;
     }
   }
   out[n] = '\0';
@@ -876,7 +954,7 @@ static char* exi_read_chars(SXMLExiExplorer* d, unsigned int count, unsigned cha
 }
 
 static char* exi_read_string(SXMLExiExplorer* d, unsigned char keep) {
-  unsigned int count = exi_read_uint(d);
+  uint32_t count = exi_read_uint(d);
   if (d->error) {
     return NULL;
   }
@@ -953,7 +1031,7 @@ static ExiUri* exi_decode_uri(SXMLExiExplorer* d) {
 }
 
 static ExiQName* exi_decode_local_name(SXMLExiExplorer* d, ExiUri* uri) {
-  unsigned int length = exi_read_uint(d);
+  uint32_t length = exi_read_uint(d);
   unsigned int id;
   ExiQName* qname;
 
@@ -1030,7 +1108,7 @@ static void exi_decode_namespace_declaration(SXMLExiExplorer* d, ExiFrame* frame
 
 // String value with the string table (spec 7.3.3)
 static const char* exi_decode_value(SXMLExiExplorer* d, ExiQName* context) {
-  unsigned int kind = exi_read_uint(d);
+  uint32_t kind = exi_read_uint(d);
   const char* value;
   ExiNode* global;
   ExiNode* local;
@@ -1082,6 +1160,7 @@ static unsigned char exi_emit_qname(SXMLExiExplorer* d, SXMLCallback func, const
   SXMLExplorer* explorer = &d->base;
 
   if (prefix != NULL && prefix[0] != '\0') {
+    priv_clear_buffer(explorer);
     priv_set_buffer(explorer, "", prefix);
     priv_add_buffer(explorer, ":");
     priv_add_buffer(explorer, local);
@@ -1096,6 +1175,7 @@ static unsigned char exi_flush_start_tag(SXMLExiExplorer* d, ExiFrame* frame) {
     return SXMLExplorerContinue;
   }
   frame->tag_pending = 0;
+  priv_clear_buffer(&d->base);
   return priv_emit_tag(&d->base, 0, frame->prefix, frame->qname->local);
 }
 
@@ -1124,6 +1204,7 @@ static unsigned char exi_start_element(SXMLExiExplorer* d, ExiQName* qname) {
 
 static unsigned char exi_end_element(SXMLExiExplorer* d) {
   ExiFrame* frame = &d->stack[--d->depth];
+  priv_clear_buffer(&d->base);
   return priv_emit_tag(&d->base, 1, frame->prefix, frame->qname->local);
 }
 
@@ -1455,11 +1536,16 @@ void sxml_set_exi_workspace(SXMLExplorer* explorer, void* workspace, unsigned in
   }
 }
 
-unsigned char sxml_run_explorer_exi(SXMLExplorer* explorer, unsigned char* exi, unsigned int len) {
+unsigned char sxml_run_explorer_exi(SXMLExplorer* explorer, const unsigned char* exi, unsigned int len) {
   SXMLExiExplorer* d = priv_exi(explorer);
   unsigned char result;
+  unsigned int consumed;
 
-  if (explorer == NULL || exi == NULL || len == 0) {
+  if (explorer == NULL) {
+    return SXMLExplorerErrorMalformedXML;
+  }
+  explorer->consumed = 0;
+  if (exi == NULL || len == 0) {
     return SXMLExplorerErrorMalformedXML;
   }
   if (d == NULL) {
@@ -1482,14 +1568,15 @@ unsigned char sxml_run_explorer_exi(SXMLExplorer* explorer, unsigned char* exi, 
   }
 
   result = exi_decode(d);
+  consumed = d->pos + (d->bit != 0);
 
   if (d->workspace == NULL) {
     // The tables pointed into the freed workspace
     free(d->arena);
     sxml_reset_explorer(explorer);
   }
-  explorer->bp = 0;
-  explorer->buffer[0] = '\0';
+  priv_clear_buffer(explorer);
+  explorer->consumed = consumed;
   return result;
 }
 

@@ -41,19 +41,9 @@
 #define SXML_EXI_PRESERVE_LEXICAL_VALUES 0x10
 #define SXML_EXI_BYTE_ALIGNED 0x20
 
-typedef enum __SXMLExplorerState {
-  INITIAL,
-  IN_DECLARATION,
-  IN_TAG,
-  IN_ATTRIBUTE_KEY,
-  IN_ATTRIBUTE_VALUE,
-  IN_CONTENT,
-  IN_COMMENT,
-  IN_CDATA,
-  IN_ENTITY,
-  IN_DOCTYPE,
-  IN_ATTRIBUTE_EQUAL
-} SXMLExplorerState;
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 typedef struct __SXMLExplorer SXMLExplorer;
 
@@ -79,6 +69,11 @@ void sxml_reset_explorer(SXMLExplorer*);
 // SXMLExplorerContinue or SXMLExplorerStop.
 typedef unsigned char (*SXMLCallback)(SXMLExplorer* explorer, char* text);
 
+// For use in a callback: nonzero if its text was cut to fit into
+// SXMLElementLength (or SXMLNameLength for the end of an <empty/> element).
+// Truncated text never ends within a UTF-8 character.
+unsigned char sxml_is_truncated(SXMLExplorer*);
+
 // Callbacks may be NULL
 void sxml_register_func(SXMLExplorer*, SXMLCallback tag, SXMLCallback content,
                         SXMLCallback attribute_key, SXMLCallback attribute_value);
@@ -95,7 +90,18 @@ void sxml_set_exi_options(SXMLExplorer*, unsigned char);
 void sxml_set_exi_workspace(SXMLExplorer*, void*, unsigned int);
 
 // Return SXMLExplorerErrorUnsupported when called with the other kind of explorer
-unsigned char sxml_run_explorer(SXMLExplorer*, char*);
-unsigned char sxml_run_explorer_exi(SXMLExplorer*, unsigned char*, unsigned int);
+unsigned char sxml_run_explorer(SXMLExplorer*, const char*);
+unsigned char sxml_run_explorer_exi(SXMLExplorer*, const unsigned char*, unsigned int);
+// XML explorers only: call after the last chunk. SXMLExplorerComplete if the
+// document has ended, SXMLExplorerErrorMalformedXML if it is cut off (markup
+// or elements still open) or has no element. Tag names are not matched.
+unsigned char sxml_finish(SXMLExplorer*);
+// Bytes read by the last run, including the one that caused a stop or an
+// error. After SXMLExplorerInterrupted, continue XML at xml + consumed.
+unsigned int sxml_get_consumed(SXMLExplorer*);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

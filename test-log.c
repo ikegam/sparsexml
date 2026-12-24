@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "test-log.h"
@@ -94,4 +95,27 @@ int test_log_find(const TestLog* log, const char* event) {
     }
   }
   return -1;
+}
+
+char* test_read_file(const char* filename, unsigned int* size) {
+  FILE* f = fopen(filename, "rb");
+  char* buffer = NULL;
+  long file_size;
+
+  if (f == NULL) {
+    return NULL;
+  }
+  if (fseek(f, 0, SEEK_END) == 0 && (file_size = ftell(f)) >= 0) {
+    rewind(f);
+    buffer = malloc(file_size + 1);
+  }
+  if (buffer != NULL) {
+    size_t length = fread(buffer, 1, file_size, f);
+    buffer[length] = '\0';
+    if (size != NULL) {
+      *size = (unsigned int)length;
+    }
+  }
+  fclose(f);
+  return buffer;
 }
