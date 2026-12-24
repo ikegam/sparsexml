@@ -9,3 +9,8 @@ bench/esp32/build/
 bench/esp32/managed_components/
 bench/esp32/dependencies.lock
 bench/esp32/sdkconfig
+/paper*.pdf
+/paper*.tex
+/paper*.aux
+/paper*.log
+/paper*.out
