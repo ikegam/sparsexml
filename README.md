@@ -23,7 +23,7 @@ has no global state and no dependencies. It also decodes schema-less
 - [License](#license)
 
 ## Features
-- **Small**: ~1.2KB of parser state, ~4.2KB of code for XML only (x86-64, `-Os`)
+- **Small**: ~1.2KB of parser state, ~4.5KB of code for XML only (x86-64, `-Os`)
 - **No heap, no globals**: place the parser in your own memory; callbacks receive the
   parser and reach their state through it
 - **Streaming**: feed XML in chunks split at any position
@@ -110,7 +110,8 @@ sxml_register_func(ex, count_tags, NULL, NULL, NULL);
 All callbacks have the type `SXMLCallback`, `unsigned char (*)(SXMLExplorer* ex, char* text)`;
 any of them may be `NULL`. `text` lives in the explorer and is valid until the callback
 returns. Callbacks return `SXMLExplorerContinue` to go on or `SXMLExplorerStop` to stop.
-Data longer than `SXMLElementLength - 1` (1023) bytes is truncated.
+Data longer than `SXMLElementLength - 1` (1023) bytes is truncated, never within a UTF-8
+character; `sxml_is_truncated(ex)` tells a callback whether its text was cut.
 
 | Return value | Meaning |
 |--------------|---------|
@@ -118,7 +119,7 @@ Data longer than `SXMLElementLength - 1` (1023) bytes is truncated.
 | `SXMLExplorerInterrupted` | A callback returned `SXMLExplorerStop` |
 | `SXMLExplorerErrorInvalidEntity` | Unknown or invalid entity reference |
 | `SXMLExplorerErrorBufferOverflow` | EXI workspace too small or nesting deeper than `SXML_EXI_MAX_DEPTH` |
-| `SXMLExplorerErrorMalformedXML` | Invalid or truncated EXI stream, NULL input |
+| `SXMLExplorerErrorMalformedXML` | Invalid or truncated EXI stream, NULL input; from `sxml_finish()`: incomplete XML |
 | `SXMLExplorerErrorUnsupported` | Unsupported EXI feature, or explorer of the other format |
 
 ### Supported XML
@@ -140,7 +141,23 @@ The explorer keeps all state, so XML can arrive in pieces:
 ```c
 sxml_run_explorer(ex, "<root><ite");
 sxml_run_explorer(ex, "m>text</item></root>");
+
+if (sxml_finish(ex) != SXMLExplorerComplete) {
+    // Cut off: markup or elements are still open, or there was no element
+}
 ```
+`sxml_run_explorer()` cannot know which chunk is the last one, so only `sxml_finish()` detects
+a document that was cut off, e.g. by a lost connection.
+
+After a callback returned `SXMLExplorerStop`, continue behind the bytes already read:
+```c
+if (sxml_run_explorer(ex, xml) == SXMLExplorerInterrupted) {
+    sxml_run_explorer(ex, xml + sxml_get_consumed(ex));
+}
+```
+After an error, `sxml_get_consumed()` gives its position; reset the explorer before using it
+again. An EXI stream cannot be continued, it always starts from the beginning.
+
 Call `sxml_reset_explorer(ex)` before parsing another document with the same explorer.
 
 ## EXI
@@ -176,8 +193,8 @@ elements, and bounded `valueMaxLength` / `valuePartitionCapacity`.
 ## Memory
 | | RAM | Code (x86-64, `-Os`) |
 |-|-----|----------------------|
-| XML | `sxml_explorer_size()` (~1.2KB), no heap while parsing | ~4.2KB with `SXML_NO_EXI` |
-| EXI | `sxml_exi_explorer_size()` (~1.2KB) + workspace | ~9.4KB together with XML |
+| XML | `sxml_explorer_size()` (~1.2KB), no heap while parsing | ~4.5KB with `SXML_NO_EXI` |
+| EXI | `sxml_exi_explorer_size()` (~1.2KB) + workspace | ~9.9KB together with XML |
 
 The EXI workspace holds the string tables and learned grammars. By default 32KB
 (`SXML_EXI_WORKSPACE_SIZE`) are allocated per call; supply your own with

@@ -6,6 +6,7 @@
 #include <ctype.h>
 
 #include "sparsexml.h"
+#include "test-log.h"
 
 /*
  * Real-world XML test cases using OSS/standard XML formats
@@ -34,27 +35,9 @@ static unsigned char sitemap_on_content(SXMLExplorer* explorer, char *content) {
   return SXMLExplorerContinue;
 }
 
-// Helper function to read a file into a string
-static char* read_file_to_string(const char* filename) {
-    FILE* f = fopen(filename, "rb");
-    if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    rewind(f);
-    char* str = (char*)malloc(size + 1);
-    if (!str) {
-        fclose(f);
-        return NULL;
-    }
-    fread(str, 1, size, f);
-    str[size] = '\0';
-    fclose(f);
-    return str;
-}
-
 void test_real_world_xml_sitemap(void) {
   SXMLExplorer* explorer;
-  char* xml = read_file_to_string("test-data/test-sitemap.xml");
+  char* xml = test_read_file("test-data/test-sitemap.xml", NULL);
   CU_ASSERT_PTR_NOT_NULL_FATAL(xml);
   
   // Reset counters
@@ -108,17 +91,9 @@ static unsigned char atom_on_comment(SXMLExplorer* explorer, char *comment) {
 void test_real_world_atom_feed(void) {
   SXMLExplorer* explorer;
   // Real Atom feed example loaded from external file
-  FILE* f = fopen("test-data/test-oss-1.xml", "rb");
-  CU_ASSERT_PTR_NOT_NULL_FATAL(f);
-  fseek(f, 0, SEEK_END);
-  long size = ftell(f);
-  rewind(f);
-  char* xml = (char*)malloc(size + 1);
+  char* xml = test_read_file("test-data/test-oss-1.xml", NULL);
   CU_ASSERT_PTR_NOT_NULL_FATAL(xml);
-  fread(xml, 1, size, f);
-  xml[size] = '\0';
-  fclose(f);
-  
+
   // Reset counters
   atom_tag_count = 0;
   atom_content_count = 0;
@@ -324,7 +299,7 @@ static unsigned char rss_on_content(SXMLExplorer* explorer, char* content) {
 
 void test_rss_feed(void) {
     SXMLExplorer* explorer = sxml_make_explorer();
-    char* xml = read_file_to_string("test-data/test-rss.xml");
+    char* xml = test_read_file("test-data/test-rss.xml", NULL);
     CU_ASSERT_PTR_NOT_NULL_FATAL(xml);
 
     rss_tag_index = rss_attr_index = rss_content_index = 0;
@@ -392,7 +367,7 @@ static unsigned char atom_entry_on_content(SXMLExplorer* explorer, char* content
 
 void test_atom_entry(void) {
     SXMLExplorer* explorer = sxml_make_explorer();
-    char* xml = read_file_to_string("test-data/test-atom-entry.xml");
+    char* xml = test_read_file("test-data/test-atom-entry.xml", NULL);
     CU_ASSERT_PTR_NOT_NULL_FATAL(xml);
 
     atom_entry_tag_index = atom_entry_attr_index = atom_entry_content_index = 0;
@@ -428,7 +403,7 @@ static unsigned char comments_callback(SXMLExplorer* explorer, char* text) {
 
 void test_with_comments(void) {
     SXMLExplorer* explorer = sxml_make_explorer();
-    char* xml = read_file_to_string("test-data/test-with-comments.xml");
+    char* xml = test_read_file("test-data/test-with-comments.xml", NULL);
     CU_ASSERT_PTR_NOT_NULL_FATAL(xml);
 
     comments_index = 0;
@@ -457,7 +432,7 @@ static unsigned char cdata_on_content(SXMLExplorer* explorer, char* c) {
 
 void test_with_cdata(void) {
     SXMLExplorer* explorer = sxml_make_explorer();
-    char* xml = read_file_to_string("test-data/test-with-cdata.xml");
+    char* xml = test_read_file("test-data/test-with-cdata.xml", NULL);
     CU_ASSERT_PTR_NOT_NULL_FATAL(xml);
 
     cdata_content_index = 0;
@@ -517,7 +492,7 @@ static unsigned char large_doc_on_comment(SXMLExplorer* explorer, char* comment)
 
 void test_large_document_xml(void) {
     SXMLExplorer* explorer = sxml_make_explorer();
-    char* xml = read_file_to_string("test-data/test-large-document.xml");
+    char* xml = test_read_file("test-data/test-large-document.xml", NULL);
     CU_ASSERT_PTR_NOT_NULL_FATAL(xml);
 
     // Reset counters

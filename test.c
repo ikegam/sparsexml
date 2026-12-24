@@ -296,6 +296,24 @@ void test_doctype_internal_subset(void) {
   CU_ASSERT_STRING_EQUAL(test_log_string(&syntax_log), "T[r]C[ok]T[/r]");
 }
 
+// Brackets and quotes in literals, comments and processing instructions
+void test_doctype_quoting(void) {
+  static const char* doctypes[] = {
+    "<!DOCTYPE r SYSTEM \"a>b[\">",
+    "<!DOCTYPE r [<!ENTITY e \"it's ]>\"><!ENTITY f ']>\"'>]>",
+    "<!DOCTYPE r [<!-- don't ]> - > --><!ELEMENT r ANY>]>",
+    "<!DOCTYPE r [<?pi don't ]> ?><!ELEMENT r ANY>]>"
+  };
+  unsigned int i;
+
+  for (i = 0; i < sizeof(doctypes) / sizeof(doctypes[0]); i++) {
+    char xml[128];
+    snprintf(xml, sizeof(xml), "%s<r>ok</r>", doctypes[i]);
+    CU_ASSERT_EQUAL(parse_syntax(xml), SXMLExplorerComplete);
+    CU_ASSERT_STRING_EQUAL(test_log_string(&syntax_log), "T[r]C[ok]T[/r]");
+  }
+}
+
 void test_content_around_markup(void) {
   CU_ASSERT_EQUAL(parse_syntax("<r>a<!-- c -- d -->b<![CDATA[]]x]]>c</r>"), SXMLExplorerComplete);
   CU_ASSERT_STRING_EQUAL(test_log_string(&syntax_log), "T[r]C[a]M[ c -- d ]C[b]C[]]x]C[c]T[/r]");
@@ -396,6 +414,199 @@ void test_long_content_truncated(void) {
   sxml_destroy_explorer(explorer);
 }
 
+// Text of head + count * 'x' + tail in <r>, as delivered to the last callback
+static char limit_text[SXMLElementLength];
+static unsigned char limit_on_text(SXMLExplorer* explorer, char* text) {
+  strcpy(limit_text, text);
+  return SXMLExplorerContinue;
+}
+
+static void check_limit(const char* head, unsigned int count, const char* tail, unsigned int expected) {
+  static char xml[SXMLElementLength * 2];
+  SXMLExplorer* explorer = sxml_make_explorer();
+  size_t start = strlen(strcat(strcpy(xml, "<r>"), head));
+
+  memset(xml + start, 'x', count);
+  strcat(strcpy(xml + start + count, tail), "</r>");
+  limit_text[0] = '\0';
+  sxml_enable_entity_processing(explorer, 1);
+  sxml_enable_numeric_entities(explorer, 1);
+  sxml_register_func(explorer, NULL, limit_on_text, NULL, NULL);
+  sxml_register_comment_func(explorer, limit_on_text);
+  CU_ASSERT_EQUAL(sxml_run_explorer(explorer, xml), SXMLExplorerComplete);
+  // Only the text itself is left: no terminator, no later characters
+  CU_ASSERT_EQUAL(strlen(limit_text), expected);
+  CU_ASSERT_EQUAL(strspn(limit_text, "x"), expected);
+  sxml_destroy_explorer(explorer);
+}
+
+void test_text_at_buffer_limit(void) {
+  const unsigned int max = SXMLElementLength - 1;
+  unsigned int count;
+
+  for (count = max - 3; count <= max + 3; count++) {
+    unsigned int expected = count < max ? count : max;
+    check_limit("<![CDATA[", count, "]]>", expected);
+    check_limit("<!--", count, "-->", expected);
+  }
+  // Entities beyond the limit are truncated like other text
+  check_limit("", max, "&amp;y", max);
+  check_limit("", max + 5, "&#x41;", max);
+  check_limit("", max - 2, "&#x1F600;yy", max - 2);
+}
+
+void test_finish(void) {
+  static const struct {
+    const char* xml;
+    unsigned char result;
+  } cases[] = {
+    {"<a><b/>x</a>", SXMLExplorerComplete},
+    {"<?xml version=\"1.0\"?><!DOCTYPE a><a x='1'/>\n<!-- end -->\n", SXMLExplorerComplete},
+    {"", SXMLExplorerErrorMalformedXML},
+    {"not xml", SXMLExplorerErrorMalformedXML},
+    {"<!-- only a comment -->", SXMLExplorerErrorMalformedXML},
+    {"<a><b>", SXMLExplorerErrorMalformedXML},
+    {"<a><b/>", SXMLExplorerErrorMalformedXML},
+    {"<a></a><!-- open", SXMLExplorerErrorMalformedXML}
+  };
+  const char* document = "<?xml version=\"1.0\"?><a><b x=\"1\"/><c>t</c><![CDATA[d]]><!-- e --></a>";
+  SXMLExplorer* explorer = sxml_make_explorer();
+  SXMLExplorer* exi_explorer = sxml_make_exi_explorer();
+  char xml[128];
+  size_t i;
+
+  for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    sxml_reset_explorer(explorer);
+    CU_ASSERT_EQUAL(sxml_run_explorer(explorer, cases[i].xml), SXMLExplorerComplete);
+    CU_ASSERT_EQUAL(sxml_finish(explorer), cases[i].result);
+  }
+  // Cut off anywhere, the document is incomplete
+  for (i = 0; i <= strlen(document); i++) {
+    snprintf(xml, sizeof(xml), "%.*s", (int)i, document);
+    sxml_reset_explorer(explorer);
+    sxml_run_explorer(explorer, xml);
+    CU_ASSERT_EQUAL(sxml_finish(explorer),
+                    i == strlen(document) ? SXMLExplorerComplete : SXMLExplorerErrorMalformedXML);
+  }
+  CU_ASSERT_EQUAL(sxml_finish(exi_explorer), SXMLExplorerErrorUnsupported);
+  CU_ASSERT_EQUAL(sxml_finish(NULL), SXMLExplorerErrorMalformedXML);
+  sxml_destroy_explorer(explorer);
+  sxml_destroy_explorer(exi_explorer);
+}
+
+// Text and truncation flag of the last callback
+typedef struct {
+  char text[SXMLElementLength];
+  unsigned char truncated;
+} LastText;
+
+static unsigned char last_text_on_event(SXMLExplorer* explorer, char* text) {
+  LastText* last = sxml_get_user_data(explorer);
+  strcpy(last->text, text);
+  last->truncated = sxml_is_truncated(explorer);
+  return SXMLExplorerContinue;
+}
+
+static LastText last_text;
+
+static void check_truncation(const char* head, unsigned int count, const char* tail,
+                             unsigned int expected_length, unsigned char expected_truncated) {
+  static char xml[SXMLElementLength * 2];
+  SXMLExplorer* explorer = sxml_make_explorer();
+  size_t start = strlen(strcpy(xml, head));
+
+  memset(xml + start, 'x', count);
+  strcpy(xml + start + count, tail);
+  memset(&last_text, 0, sizeof(last_text));
+  sxml_set_user_data(explorer, &last_text);
+  sxml_register_func(explorer, NULL, last_text_on_event, NULL, last_text_on_event);
+  sxml_register_comment_func(explorer, last_text_on_event);
+  CU_ASSERT_EQUAL(sxml_run_explorer(explorer, xml), SXMLExplorerComplete);
+  CU_ASSERT_EQUAL(strlen(last_text.text), expected_length);
+  CU_ASSERT_EQUAL(last_text.truncated, expected_truncated);
+  sxml_destroy_explorer(explorer);
+}
+
+void test_truncation_reported(void) {
+  const unsigned int max = SXMLElementLength - 1;
+  SXMLExplorer* explorer;
+  char xml[SXMLNameLength + 8];
+
+  check_truncation("<r>", max, "</r>", max, 0);
+  check_truncation("<r>", max + 1, "</r>", max, 1);
+  check_truncation("<r a='", max, "'/>", max, 0);
+  check_truncation("<r a='", max + 1, "'/>", max, 1);
+  // The dropped terminator does not count as truncation
+  check_truncation("<!--", max - 1, "-->", max - 1, 0);
+  check_truncation("<!--", max, "-->", max, 0);
+  check_truncation("<![CDATA[", max, "]]>", max, 0);
+  check_truncation("<![CDATA[", max + 1, "]]>", max, 1);
+
+  // End of <empty/>: only SXMLNameLength characters are remembered
+  explorer = sxml_make_explorer();
+  sxml_set_user_data(explorer, &last_text);
+  sxml_register_func(explorer, last_text_on_event, NULL, NULL, NULL);
+  xml[0] = '<';
+  memset(xml + 1, 'n', SXMLNameLength);
+  strcpy(xml + 1 + SXMLNameLength, "/>");
+  sxml_run_explorer(explorer, xml);
+  CU_ASSERT_EQUAL(strlen(last_text.text), SXMLNameLength);  // "/" and the name
+  CU_ASSERT(last_text.truncated);
+  sxml_run_explorer(explorer, "<short/>");
+  CU_ASSERT_STRING_EQUAL(last_text.text, "/short");
+  CU_ASSERT_FALSE(last_text.truncated);
+  sxml_destroy_explorer(explorer);
+}
+
+void test_truncation_keeps_utf8_whole(void) {
+  static const char* characters[] = {"\xC3\xBF", "\xE3\x81\x82", "\xF0\x9F\x98\x80"};
+  const unsigned int max = SXMLElementLength - 1;
+  unsigned int i, room;
+
+  for (i = 0; i < sizeof(characters) / sizeof(characters[0]); i++) {
+    unsigned int length = strlen(characters[i]);
+    for (room = 0; room <= length; room++) {
+      char tail[16];
+      snprintf(tail, sizeof(tail), "%sz</r>", characters[i]);
+      // The character is kept if it fits, otherwise removed completely
+      check_truncation("<r>", max - room, tail, room == length ? max : max - room, 1);
+    }
+  }
+}
+
+static unsigned char stop_always(SXMLExplorer* explorer, char* text) {
+  TestLog* log = sxml_get_user_data(explorer);
+  snprintf(log->events[log->count++], TEST_LOG_LENGTH, "%s;", text);
+  return SXMLExplorerStop;
+}
+
+// Stopping at every event and continuing at the consumed position loses nothing
+void test_resume_after_stop(void) {
+  const char* xml = "<a x='1'>t<b/><!-- c --><![CDATA[d]]><e y=\"\"/></a>";
+  const char* p = xml;
+  SXMLExplorer* explorer = sxml_make_explorer();
+  unsigned char result;
+
+  memset(&syntax_log, 0, sizeof(syntax_log));
+  sxml_set_user_data(explorer, &syntax_log);
+  sxml_register_func(explorer, stop_always, stop_always, stop_always, stop_always);
+  sxml_register_comment_func(explorer, stop_always);
+  while ((result = sxml_run_explorer(explorer, p)) == SXMLExplorerInterrupted) {
+    p += sxml_get_consumed(explorer);
+  }
+  CU_ASSERT_EQUAL(result, SXMLExplorerComplete);
+  CU_ASSERT_EQUAL(sxml_finish(explorer), SXMLExplorerComplete);
+  CU_ASSERT_STRING_EQUAL(test_log_string(&syntax_log), "a;x;1;t;b;/b; c ;d;e;y;;/e;/a;");
+
+  // Position of an error
+  sxml_reset_explorer(explorer);
+  sxml_register_func(explorer, NULL, NULL, NULL, NULL);
+  sxml_enable_entity_processing(explorer, 1);
+  CU_ASSERT_EQUAL(sxml_run_explorer(explorer, "<a>&bad;</a>"), SXMLExplorerErrorInvalidEntity);
+  CU_ASSERT_EQUAL(sxml_get_consumed(explorer), strlen("<a>&bad;"));
+  sxml_destroy_explorer(explorer);
+}
+
 int main(void) {
   unsigned int failures;
   CU_pSuite core_suite, internal_suite, advanced_suite, entity_suite, realworld_suite, chunked_suite, exi_suite;
@@ -411,11 +622,17 @@ int main(void) {
   CU_add_test(core_suite, "Whitespace inside tags", test_whitespace_in_tags);
   CU_add_test(core_suite, "Processing instructions", test_processing_instructions);
   CU_add_test(core_suite, "DOCTYPE internal subset", test_doctype_internal_subset);
+  CU_add_test(core_suite, "DOCTYPE with quoted brackets", test_doctype_quoting);
   CU_add_test(core_suite, "Content around comments and CDATA", test_content_around_markup);
   CU_add_test(core_suite, "Empty input", test_empty_input);
   CU_add_test(core_suite, "Explorer in caller memory", test_static_explorer);
   CU_add_test(core_suite, "Reset explorer", test_reset_explorer);
   CU_add_test(core_suite, "Long content is truncated", test_long_content_truncated);
+  CU_add_test(core_suite, "Text at the buffer limit", test_text_at_buffer_limit);
+  CU_add_test(core_suite, "Truncation is reported", test_truncation_reported);
+  CU_add_test(core_suite, "Truncation keeps UTF-8 whole", test_truncation_keeps_utf8_whole);
+  CU_add_test(core_suite, "End of document", test_finish);
+  CU_add_test(core_suite, "Resume after a stop", test_resume_after_stop);
   CU_add_test(core_suite, "XML and EXI explorers", test_explorer_kinds);
   CU_add_test(core_suite, "User data in callbacks", test_user_data);
 

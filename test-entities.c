@@ -254,7 +254,11 @@ void test_numeric_entity_out_of_range(void) {
     "<test>&#xD800;</test>",    // Surrogate
     "<test>&#0;</test>",        // NUL
     "<test>&#12a;</test>",      // Trailing garbage
-    "<test>&#x;</test>"         // No digits
+    "<test>&#x;</test>",        // No digits
+    "<test>&#;</test>",
+    "<test>&#+65;</test>",      // Sign
+    "<test>&#x0x41;</test>",    // Second prefix
+    "<test>&#x100000041;</test>" // Beyond 32 bits
   };
   unsigned int i;
 

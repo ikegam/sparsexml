@@ -25,24 +25,6 @@
 
 static TestLog xml_log, exi_log;
 
-static unsigned char* read_file(const char* filename, unsigned int* size) {
-  FILE* f = fopen(filename, "rb");
-  long file_size;
-  unsigned char* buffer;
-
-  if (!f) return NULL;
-  fseek(f, 0, SEEK_END);
-  file_size = ftell(f);
-  rewind(f);
-  buffer = (unsigned char*)malloc(file_size + 1);
-  if (buffer) {
-    *size = (unsigned int)fread(buffer, 1, file_size, f);
-    buffer[*size] = '\0';
-  }
-  fclose(f);
-  return buffer;
-}
-
 // Record into log in the form used to compare XML with EXI
 static void attach_log(SXMLExplorer* explorer, TestLog* log, unsigned char comments, unsigned char namespaces) {
   sxml_enable_entity_processing(explorer, 1);
@@ -54,7 +36,7 @@ static void attach_log(SXMLExplorer* explorer, TestLog* log, unsigned char comme
 
 static void parse_xml_file(const char* filename, unsigned char comments, unsigned char namespaces) {
   unsigned int size;
-  char* xml = (char*)read_file(filename, &size);
+  char* xml = test_read_file(filename, &size);
   CU_ASSERT_PTR_NOT_NULL_FATAL(xml);
 
   SXMLExplorer* explorer = sxml_make_explorer();
@@ -67,7 +49,7 @@ static void parse_xml_file(const char* filename, unsigned char comments, unsigne
 static unsigned char parse_exi_file(const char* filename, unsigned char options,
                                     unsigned char comments, unsigned char namespaces) {
   unsigned int size;
-  unsigned char* exi = read_file(filename, &size);
+  unsigned char* exi = (unsigned char*)test_read_file(filename, &size);
   unsigned char result;
   CU_ASSERT_PTR_NOT_NULL_FATAL(exi);
 
@@ -251,7 +233,7 @@ void test_exi_truncated(void) {
   unsigned int f, len, size;
 
   for (f = 0; f < sizeof(files) / sizeof(files[0]); f++) {
-    unsigned char* exi = read_file(files[f], &size);
+    unsigned char* exi = (unsigned char*)test_read_file(files[f], &size);
     CU_ASSERT_PTR_NOT_NULL_FATAL(exi);
     SXMLExplorer* explorer = sxml_make_exi_explorer();
     attach_log(explorer, &exi_log, 0, 1);
@@ -271,7 +253,7 @@ static unsigned char stop_on_third_tag(SXMLExplorer* explorer, char* name) {
 
 void test_exi_stop_from_callback(void) {
   unsigned int size;
-  unsigned char* exi = read_file("test-data/test-sitemap.exi", &size);
+  unsigned char* exi = (unsigned char*)test_read_file("test-data/test-sitemap.exi", &size);
   CU_ASSERT_PTR_NOT_NULL_FATAL(exi);
   SXMLExplorer* explorer = sxml_make_exi_explorer();
 
@@ -285,11 +267,40 @@ void test_exi_stop_from_callback(void) {
   free(exi);
 }
 
+// Hand-made streams: <a> with one text, given as the encoded characters
+void test_exi_invalid_characters(void) {
+  // Header, SE(*) uri 1 (hit ""), local name "a", CH, then a value of one
+  // character (length 3), byte-aligned
+  static const unsigned char head[] = {0x80, 0x01, 0x02, 'a', 0x03, 0x03};
+  static const struct {
+    unsigned char value[6];
+    unsigned int size;
+    unsigned char result;
+  } cases[] = {
+    {{'A', 0x00}, 2, SXMLExplorerComplete},                               // EE
+    {{0x00, 0x00}, 2, SXMLExplorerErrorMalformedXML},                     // NUL
+    {{0xC1, 0x80, 0x80, 0x80, 0x10, 0x00}, 6, SXMLExplorerErrorMalformedXML} // 2^32 + 'A'
+  };
+  unsigned int i;
+
+  for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    unsigned char exi[sizeof(head) + sizeof(cases[i].value)];
+    SXMLExplorer* explorer = sxml_make_exi_explorer();
+    memcpy(exi, head, sizeof(head));
+    memcpy(exi + sizeof(head), cases[i].value, cases[i].size);
+    attach_log(explorer, &exi_log, 0, 1);
+    sxml_set_exi_options(explorer, SXML_EXI_BYTE_ALIGNED);
+    CU_ASSERT_EQUAL(sxml_run_explorer_exi(explorer, exi, sizeof(head) + cases[i].size), cases[i].result);
+    CU_ASSERT_STRING_EQUAL(test_log_string(&exi_log), i == 0 ? "T[a]C[A]T[/a]" : "T[a]");
+    sxml_destroy_explorer(explorer);
+  }
+}
+
 void test_exi_caller_workspace(void) {
   static unsigned char workspace[4096];
   static unsigned char tiny_workspace[256];
   unsigned int size;
-  unsigned char* exi = read_file("test-data/test-sitemap.exi", &size);
+  unsigned char* exi = (unsigned char*)test_read_file("test-data/test-sitemap.exi", &size);
   CU_ASSERT_PTR_NOT_NULL_FATAL(exi);
   SXMLExplorer* explorer = sxml_make_exi_explorer();
   attach_log(explorer, &exi_log, 0, 1);
@@ -297,6 +308,7 @@ void test_exi_caller_workspace(void) {
   sxml_set_exi_workspace(explorer, workspace, sizeof(workspace));
   CU_ASSERT_EQUAL(sxml_run_explorer_exi(explorer, exi, size), SXMLExplorerComplete);
   CU_ASSERT_EQUAL(exi_log.count, 16);  // 12 tags and 4 texts
+  CU_ASSERT_EQUAL(sxml_get_consumed(explorer), size);
 
   sxml_set_exi_workspace(explorer, tiny_workspace, sizeof(tiny_workspace));
   CU_ASSERT_EQUAL(sxml_run_explorer_exi(explorer, exi, size), SXMLExplorerErrorBufferOverflow);
@@ -323,6 +335,7 @@ void add_exi_tests(CU_pSuite* suite) {
   CU_add_test(*suite, "EXI invalid headers", test_exi_invalid_headers);
   CU_add_test(*suite, "EXI header options unsupported", test_exi_header_options_unsupported);
   CU_add_test(*suite, "EXI truncated streams", test_exi_truncated);
+  CU_add_test(*suite, "EXI invalid characters", test_exi_invalid_characters);
   CU_add_test(*suite, "EXI stop from callback", test_exi_stop_from_callback);
   CU_add_test(*suite, "EXI caller-provided workspace", test_exi_caller_workspace);
 }
