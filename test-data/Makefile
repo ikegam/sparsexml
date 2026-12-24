@@ -3,6 +3,7 @@
 #
 #   make          encode .exi files whose .xml is newer
 #   make -B       re-encode all .exi files (also re-downloads the jars)
+#   make jars     only download EXIficient
 #   make check    verify the committed .exi files match a fresh encoding
 #   make distclean  remove the downloaded EXIficient jars
 #
@@ -114,6 +115,8 @@ $(OUT)/schema-deviation-loose.exi: schema-deviation.xml schema-sensor.xsd | $(JA
 $(OUT)/schema_%.c $(OUT)/schema_%.h &: schema-%.xsd ../tools/SchemaToC.java | $(JARS)
 	$(JAVA) -cp $(CLASSPATH) ../tools/SchemaToC.java $< $(OUT)/schema_$*
 
+jars: $(JARS)
+
 $(JARS):
 	@mkdir -p $(JAR_DIR)
 	$(CURL) -fsSL -o $@.tmp $(URL)
@@ -136,4 +139,4 @@ distclean:
 	rm -rf $(JAR_DIR) $(CHECK_DIR)
 
 .DELETE_ON_ERROR:
-.PHONY: all check distclean
+.PHONY: all jars check distclean
