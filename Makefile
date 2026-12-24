@@ -59,8 +59,26 @@ $(TEST_OBJ): test-log.h
 # Most callbacks do not need the explorer they receive
 $(TEST_OBJ) $(EXAMPLES_OBJ) $(BENCH_OBJ): override CFLAGS += -Wno-unused-parameter
 
+# The papers as PDF, and as TeX for arXiv (compiler: XeLaTeX)
+pdf: paper_en.pdf paper.pdf
+
+# "2500 to "25FF: lines and symbols that the Latin fonts do not have
+%.tex: %.md
+	pandoc -f markdown+autolink_bare_uris+east_asian_line_breaks -s --shift-heading-level-by=-1 -M author="Hiroyuki Ikegami" -V geometry:margin=25mm \
+	  -V CJKmainfont=HaranoAjiMincho-Regular.otf \
+	  -V CJKoptions=BoldFont=HaranoAjiGothic-Medium.otf -V CJKmonofont=HaranoAjiGothic-Regular.otf \
+	  -V header-includes='\xeCJKDeclareCharClass{CJK}{"2500 -> "25FF}' $< -o $@
+
+# Twice, for the table widths and bookmarks
+%.pdf: %.tex
+	xelatex -interaction=nonstopmode -halt-on-error $< >/dev/null
+	xelatex -interaction=nonstopmode -halt-on-error $< >/dev/null
+
+.PRECIOUS: %.tex
+
 clean:
+	rm -f paper.pdf paper_en.pdf $(foreach e,tex aux log out,paper.$e paper_en.$e)
 	rm -f $(OBJ) $(TEST_OBJ) $(EXAMPLES_OBJ) $(BENCH_OBJ)
 	rm -f test-sparsexml examples/simple bench/bench
 
-.PHONY: clean all test
+.PHONY: clean all test pdf
