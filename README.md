@@ -276,7 +276,7 @@ make -C test-data check   # verify the committed .exi files are reproducible
 | `test*.c`, `test-data/` | Tests and test documents |
 | `examples/` | Usage example |
 | `tools/` | Generator for schema tables |
-| `bench/` | Benchmarks |
+| `bench/` | Benchmarks; `bench/esp32/` runs a news app with three parsers on an ESP32 |
 | `paper.md` | Design and evaluation notes (Japanese) |
 | `FUTURE.md` | Proposals, e.g. schema checks in the development environment |
 

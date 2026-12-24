@@ -68,11 +68,15 @@ SCHEMA_EXI = $(foreach name,sensor types,$(foreach variant,strict loose strict-a
 # Schema tables for the decoder, generated from schema-<name>.xsd
 SCHEMA_C = schema_sensor.c schema_sensor.h schema_types.c schema_types.h
 
-EXI_FILES = $(DEFAULT_EXI) $(OPTION_EXI) $(SCHEMA_EXI) $(SCHEMA_C)
+EXI_FILES = $(DEFAULT_EXI) $(OPTION_EXI) $(SCHEMA_EXI) $(SCHEMA_C) schema-sensor-none.exi
 
 all: $(addprefix $(OUT)/,$(EXI_FILES))
 
 $(addprefix $(OUT)/,$(DEFAULT_EXI)): $(OUT)/%.exi: %.xml | $(JARS)
+	$(EXI_ENCODE) -i $< -o $@
+
+# Without the schema, for comparison (bench/esp32)
+$(OUT)/schema-sensor-none.exi: schema-sensor.xml | $(JARS)
 	$(EXI_ENCODE) -i $< -o $@
 
 $(OUT)/test-with-comments-preserved.exi: test-with-comments.xml | $(JARS)
