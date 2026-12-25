@@ -125,6 +125,15 @@ Not supported: compression, options in the EXI header, and with a schema, `xs:pa
 | `SXMLExplorerErrorBufferOverflow` | EXI workspace too small, or nested too deeply |
 | `SXMLExplorerErrorUnsupported` | Unsupported EXI feature, or the wrong kind of explorer |
 
+## Examples
+| `examples/` | Shows |
+|-------------|-------|
+| [`simple.c`](examples/simple.c) | Read one value from XML that arrives in pieces |
+| [`events.c`](examples/events.c) | Print every event of a file, with the position of errors |
+| [`rss.c`](examples/rss.c) | Collect the fields of a list and stop early |
+| [`no-heap.c`](examples/no-heap.c) | Reuse one parser in static memory for many messages |
+| [`exi.c`](examples/exi.c) | Decode EXI with a schema |
+
 ## Without a heap
 Place the explorer and the EXI workspace in your own memory:
 ```c
