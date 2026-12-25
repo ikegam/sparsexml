@@ -1,7 +1,8 @@
 *.o
 test-sparsexml
 bench/bench
-examples/simple
+examples/*
+!examples/*.c
 exificient/
 *.jar
 .exi-check/

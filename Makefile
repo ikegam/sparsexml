@@ -11,7 +11,8 @@ TEST_SRC = test.c test-private.c test-oss-xml.c test-entities.c test-exi.c test-
            test-data/schema_sensor.c test-data/schema_types.c
 TEST_OBJ = $(TEST_SRC:.c=.o)
 
-EXAMPLES_SRC = examples/simple.c
+EXAMPLES_SRC = $(wildcard examples/*.c)
+EXAMPLES = $(EXAMPLES_SRC:.c=)
 EXAMPLES_OBJ = $(EXAMPLES_SRC:.c=.o)
 
 BENCH_SRC = bench/bench.c \
@@ -34,7 +35,7 @@ BENCH_OBJ = $(BENCH_SRC:.c=.o) bench/tinyxml_bench.o
 BENCH_LIBRARY_OBJ = $(filter-out bench/tinyxml_bench.o bench/main.o,$(BENCH_OBJ))
 $(BENCH_LIBRARY_OBJ): override CPPFLAGS += -DBENCH_LIBRARY
 
-all: test-sparsexml examples/simple bench/bench
+all: test-sparsexml $(EXAMPLES) bench/bench
 
 test: test-sparsexml
 	./$<
@@ -42,7 +43,8 @@ test: test-sparsexml
 test-sparsexml: $(OBJ) $(TEST_OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lcunit
 
-examples/simple: $(OBJ) $(EXAMPLES_OBJ)
+examples/exi: test-data/schema_sensor.o
+$(EXAMPLES): %: %.o $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
 
 bench/bench: $(OBJ) $(BENCH_OBJ)
@@ -79,6 +81,6 @@ pdf: paper_en.pdf paper.pdf
 clean:
 	rm -f paper.pdf paper_en.pdf $(foreach e,tex aux log out,paper.$e paper_en.$e)
 	rm -f $(OBJ) $(TEST_OBJ) $(EXAMPLES_OBJ) $(BENCH_OBJ)
-	rm -f test-sparsexml examples/simple bench/bench
+	rm -f test-sparsexml $(EXAMPLES) bench/bench
 
 .PHONY: clean all test pdf
